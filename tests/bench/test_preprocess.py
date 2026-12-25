@@ -115,3 +115,14 @@ def test_estimate_skew_high_confidence_recovered(tmp_path: Path) -> None:
     # 줄무늬는 분산 개선율이 크므로 각도 추정 (0이 아님)
     assert estimated != 0.0
     assert estimated == pytest.approx(-2.0, abs=0.5)
+
+
+def test_deskew_fills_rgb_corners_white(tmp_path: Path) -> None:
+    """RGB 이미지를 회전할 때 생기는 모서리 여백은 흰색이어야 한다 (정수 255는 빨강)."""
+    src = tmp_path / "page_001.png"
+    _make_striped_image().convert("RGB").save(src)
+
+    out_path = apply_lever("skew_deskew", src, tmp_path / "work")
+
+    with Image.open(out_path) as out:
+        assert out.getpixel((0, 0)) == (255, 255, 255)

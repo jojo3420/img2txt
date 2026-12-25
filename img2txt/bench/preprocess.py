@@ -1,4 +1,4 @@
-"""OCR 전처리 레버 (스펙 6절): 대비 향상 / 해상도 업스케일 / deskew.
+"""OCR 전처리 레버 (스펙 6절): 대비-확대-deskew 등 화질 레버와 합성 기울기 실험 레버.
 
 설정값은 상수로 고정한다 (재현성). 각 레버는 독립 적용 전제.
 """
@@ -21,6 +21,7 @@ DESKEW_SEARCH_WIDTH: int = 500
 DESKEW_MIN_IMPROVEMENT: float = 1.05
 BINARIZE_THRESHOLD: int = 128
 WHITE: int = 255
+EXIF_ORIENTATION_TAG: int = 0x0112
 AUTOCONTRAST_CUTOFF: float = 1.0
 UNSHARP_RADIUS: float = 2.0
 UNSHARP_PERCENT: int = 150
@@ -90,7 +91,8 @@ def _deskew(image: Image.Image) -> Image.Image:
     if angle == 0.0:
         return image
     logger.info("deskew 적용: %.1f도", angle)
-    return image.rotate(angle, expand=True, fillcolor=WHITE)
+    # 정수 255는 RGB에서 빨강(255, 0, 0)으로 해석된다
+    return image.rotate(angle, expand=True, fillcolor="white")
 
 
 def _autocontrast(image: Image.Image) -> Image.Image:
@@ -135,20 +137,22 @@ LEVERS: dict[str, Callable[[Image.Image], Image.Image]] = {
     "skew_deskew": _skew_deskew,
 }
 
+DESKEW_CONFIG: dict[str, float] = {
+    "deskew_max_degrees": DESKEW_MAX_DEGREES,
+    "deskew_step_degrees": DESKEW_STEP_DEGREES,
+    "deskew_min_improvement": DESKEW_MIN_IMPROVEMENT,
+}
+
 LEVER_CONFIGS: dict[str, dict[str, float]] = {
     "contrast": {"contrast_factor": CONTRAST_FACTOR},
     "upscale": {"upscale_factor": UPSCALE_FACTOR},
-    "deskew": {
-        "deskew_max_degrees": DESKEW_MAX_DEGREES,
-        "deskew_step_degrees": DESKEW_STEP_DEGREES,
-        "deskew_min_improvement": DESKEW_MIN_IMPROVEMENT,
-    },
+    "deskew": DESKEW_CONFIG,
     "autocontrast": {"autocontrast_cutoff": AUTOCONTRAST_CUTOFF},
     "sharpen": {"unsharp_radius": UNSHARP_RADIUS, "unsharp_percent": UNSHARP_PERCENT},
     "denoise": {"median_size": MEDIAN_SIZE},
     "binarize": {"binarize_threshold": BINARIZE_THRESHOLD},
     "skew": {"synthetic_skew_degrees": SYNTHETIC_SKEW_DEGREES},
-    "skew_deskew": {"synthetic_skew_degrees": SYNTHETIC_SKEW_DEGREES},
+    "skew_deskew": {"synthetic_skew_degrees": SYNTHETIC_SKEW_DEGREES, **DESKEW_CONFIG},
 }
 
 
@@ -172,7 +176,10 @@ def apply_lever(lever: str, image_path: Path, work_dir: Path) -> Path:
     # 무손실 PNG로 저장한다: JPEG 재저장은 baseline에 없는 압축 손상을 섞는다
     out_path = work_dir / f"{image_path.stem}.png"
     with Image.open(image_path) as image:
-        processed = LEVERS[lever](image)
+        # PNG 저장은 EXIF 방향 태그를 버리므로 레버 적용 전에 바로 세운다
+        already_upright = image.getexif().get(EXIF_ORIENTATION_TAG, 1) == 1
+        upright = image if already_upright else ImageOps.exif_transpose(image)
+        processed = LEVERS[lever](upright)
         if processed is image:
             return image_path
         processed.save(out_path)
