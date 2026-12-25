@@ -22,6 +22,7 @@ PADDLE_REC_MODEL = "korean_PP-OCRv5_mobile_rec"
 
 ENGINE_CONFIGS: dict[str, dict[str, str]] = {
     "vision": {"lang": "ko-KR"},
+    "livetext": {"lang": "ko-KR", "unit": "line"},
     "tesseract": {"lang": "kor"},
     "paddle": {"det": PADDLE_DET_MODEL, "rec": PADDLE_REC_MODEL},
     "easyocr": {"langs": "ko,en"},
@@ -125,6 +126,21 @@ def _easyocr_lines(image) -> list[tuple[str, float, Box]]:
     ]
 
 
+def _livetext_page(image, page_number: int) -> Page:
+    from ocrmac import ocrmac
+
+    # LiveText는 이미 Vision 정규화 좌표를 돌려주고 신뢰도는 항상 1.0이다
+    annotations = ocrmac.OCR(
+        image, framework="livetext", language_preference=["ko-KR"], unit="line"
+    ).recognize()
+    lines = [
+        OcrLine(text=text, confidence=conf, x=x, y=y, width=w, height=h)
+        for text, conf, (x, y, w, h) in annotations
+        if text.strip()
+    ]
+    return Page(number=page_number, lines=sort_lines_top_to_bottom(lines))
+
+
 _LINE_READERS: dict[str, Callable] = {
     "tesseract": _tesseract_lines,
     "paddle": _paddle_lines,
@@ -135,6 +151,8 @@ _LINE_READERS: dict[str, Callable] = {
 def recognize_with(engine: str, image_path: Path, page_number: int) -> Page:
     """후보 엔진으로 이미지 1장을 OCR해 위→아래로 정렬된 Page를 반환한다."""
     image = _load_rgb(image_path)
+    if engine == "livetext":
+        return _livetext_page(image, page_number)
     lines = [
         to_vision_line(text, conf, box, image.size)
         for text, conf, box in _LINE_READERS[engine](image)
