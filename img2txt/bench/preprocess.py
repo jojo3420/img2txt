@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,12 @@ DESKEW_SEARCH_WIDTH: int = 500
 DESKEW_MIN_IMPROVEMENT: float = 1.05
 BINARIZE_THRESHOLD: int = 128
 WHITE: int = 255
+AUTOCONTRAST_CUTOFF: float = 1.0
+UNSHARP_RADIUS: float = 2.0
+UNSHARP_PERCENT: int = 150
+MEDIAN_SIZE: int = 3
+# 기울기 민감도 실험용 합성 기울기 (deskew 탐색 범위 3도 안)
+SYNTHETIC_SKEW_DEGREES: float = 2.0
 
 
 def _contrast(image: Image.Image) -> Image.Image:
@@ -82,15 +88,51 @@ def _deskew(image: Image.Image) -> Image.Image:
     """deskew: 추정 각도만큼 회전. 각도 0이면 원본 유지 (글자 잘림 방지)."""
     angle = estimate_skew_degrees(image)
     if angle == 0.0:
-        return image.copy()
+        return image
     logger.info("deskew 적용: %.1f도", angle)
     return image.rotate(angle, expand=True, fillcolor=WHITE)
+
+
+def _autocontrast(image: Image.Image) -> Image.Image:
+    """회색조로 바꾼 뒤 히스토그램 양끝을 잘라 명암 범위를 넓힌다 (바랜 옛 문서 대상)."""
+    return ImageOps.autocontrast(image.convert("L"), cutoff=AUTOCONTRAST_CUTOFF)
+
+
+def _sharpen(image: Image.Image) -> Image.Image:
+    """언샤프 마스크로 흐린 글자 윤곽을 세운다."""
+    return image.filter(ImageFilter.UnsharpMask(radius=UNSHARP_RADIUS, percent=UNSHARP_PERCENT))
+
+
+def _denoise(image: Image.Image) -> Image.Image:
+    """중앙값 필터로 점 잡음을 지운다."""
+    return image.filter(ImageFilter.MedianFilter(size=MEDIAN_SIZE))
+
+
+def _binarize(image: Image.Image) -> Image.Image:
+    """고정 임계값 흑백 이진화."""
+    return image.convert("L").point(lambda p: 0 if p < BINARIZE_THRESHOLD else WHITE)
+
+
+def _skew(image: Image.Image) -> Image.Image:
+    """실험용: 반듯한 표본을 일부러 기울여 OCR의 기울기 민감도를 잰다."""
+    return image.rotate(SYNTHETIC_SKEW_DEGREES, expand=True, fillcolor="white")
+
+
+def _skew_deskew(image: Image.Image) -> Image.Image:
+    """실험용: 합성 기울기를 deskew가 되돌리는지 잰다."""
+    return _deskew(_skew(image))
 
 
 LEVERS: dict[str, Callable[[Image.Image], Image.Image]] = {
     "contrast": _contrast,
     "upscale": _upscale,
     "deskew": _deskew,
+    "autocontrast": _autocontrast,
+    "sharpen": _sharpen,
+    "denoise": _denoise,
+    "binarize": _binarize,
+    "skew": _skew,
+    "skew_deskew": _skew_deskew,
 }
 
 LEVER_CONFIGS: dict[str, dict[str, float]] = {
@@ -101,6 +143,12 @@ LEVER_CONFIGS: dict[str, dict[str, float]] = {
         "deskew_step_degrees": DESKEW_STEP_DEGREES,
         "deskew_min_improvement": DESKEW_MIN_IMPROVEMENT,
     },
+    "autocontrast": {"autocontrast_cutoff": AUTOCONTRAST_CUTOFF},
+    "sharpen": {"unsharp_radius": UNSHARP_RADIUS, "unsharp_percent": UNSHARP_PERCENT},
+    "denoise": {"median_size": MEDIAN_SIZE},
+    "binarize": {"binarize_threshold": BINARIZE_THRESHOLD},
+    "skew": {"synthetic_skew_degrees": SYNTHETIC_SKEW_DEGREES},
+    "skew_deskew": {"synthetic_skew_degrees": SYNTHETIC_SKEW_DEGREES},
 }
 
 
@@ -113,7 +161,7 @@ def apply_lever(lever: str, image_path: Path, work_dir: Path) -> Path:
         work_dir: 전처리본 저장 디렉터리 (없으면 생성).
 
     Returns:
-        전처리된 이미지 경로 (원본과 같은 파일명).
+        전처리된 이미지 경로. 레버가 이미지를 바꾸지 않았으면 원본 경로.
 
     Raises:
         ValueError: 미등록 레버.
@@ -121,8 +169,11 @@ def apply_lever(lever: str, image_path: Path, work_dir: Path) -> Path:
     if lever not in LEVERS:
         raise ValueError(f"알 수 없는 전처리 레버: {lever} (지원: {sorted(LEVERS)})")
     work_dir.mkdir(parents=True, exist_ok=True)
-    out_path = work_dir / image_path.name
+    # 무손실 PNG로 저장한다: JPEG 재저장은 baseline에 없는 압축 손상을 섞는다
+    out_path = work_dir / f"{image_path.stem}.png"
     with Image.open(image_path) as image:
         processed = LEVERS[lever](image)
+        if processed is image:
+            return image_path
         processed.save(out_path)
     return out_path

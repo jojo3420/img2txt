@@ -23,8 +23,8 @@ def _make_striped_image(width: int = 400, height: int = 300) -> Image.Image:
 
 
 def test_levers_registry() -> None:
-    """레버 3종이 등록돼 있다."""
-    assert set(LEVERS.keys()) == {"contrast", "upscale", "deskew"}
+    """기존 레버 3종이 등록돼 있다."""
+    assert {"contrast", "upscale", "deskew"} <= set(LEVERS.keys())
 
 
 def test_upscale_doubles_size(tmp_path: Path) -> None:
@@ -70,8 +70,17 @@ def test_deskew_keeps_straight_image(tmp_path: Path) -> None:
 
     out_path = apply_lever("deskew", src, tmp_path / "work")
 
-    with Image.open(out_path) as out:
-        assert out.size == straight.size
+    assert out_path == src
+
+
+def test_changed_image_saved_lossless(tmp_path: Path) -> None:
+    """바뀐 이미지는 JPEG 원본이어도 PNG로 저장 (재압축 교란 방지)."""
+    src = tmp_path / "page_001.jpg"
+    _make_striped_image().save(src)
+
+    out_path = apply_lever("contrast", src, tmp_path / "work")
+
+    assert out_path.suffix == ".png"
 
 
 def test_unknown_lever_raises(tmp_path: Path) -> None:
@@ -80,7 +89,7 @@ def test_unknown_lever_raises(tmp_path: Path) -> None:
     _make_striped_image().save(src)
 
     with pytest.raises(ValueError):
-        apply_lever("sharpen", src, tmp_path / "work")
+        apply_lever("no_such_lever", src, tmp_path / "work")
 
 
 def test_deskew_low_confidence_preserves_uniform(tmp_path: Path) -> None:
