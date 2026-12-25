@@ -18,6 +18,21 @@
 
 같은 Mac 안의 다른 Apple 인식기인 LiveText는 판정 규칙을 확정하고 위 3종을 판정한 뒤에 추가로 쟀다. 4세트 모두 Vision 대비 +0.5%p 이내라 규칙상 "교체 가능" 범위다. 다만 2세트는 조금 낫고 2세트는 조금 나빠 Vision보다 나은 점이 없다. LiveText도 macOS 전용이라 리눅스 호스팅 문제를 풀지 못한다. 그래서 기본 엔진은 Vision 그대로 둔다.
 
+## 추가 실측: Apple 문서 인식 요청 (VNRecognizeDocumentsRequest)
+
+Vision 유지 판정 뒤, 같은 OS 안의 세 번째 Apple 인식기를 같은 200페이지로 쟀다. 결과는 Vision과 사실상 같다(4세트 모두 ±0.3%p 이내). 바꿔서 얻는 것이 없다.
+
+| 세트 | Vision 놓침률 | 문서 인식 놓침률 | Vision 추가율 | 문서 인식 추가율 |
+|------|------|------|------|------|
+| 2010 | 0.98% | 1.06% (+0.08) | 3.67% | 3.63% |
+| 1990 | 4.36% | 4.46% (+0.10) | 9.17% | 8.88% |
+| 1980 | 4.80% | 4.88% (+0.08) | 7.22% | 6.75% |
+| b1980 | 17.77% | 17.48% (-0.29) | 19.85% | 20.10% |
+
+- 오류 0건, 빈 출력 0건. 페이지당 0.4~0.5초(단독 실행).
+- 이 클래스는 ObjC 공개 헤더에 없다(공개 API는 Swift 전용 `RecognizeDocumentsRequest`). PyObjC 런타임 조회로 호출했고, 줄 블록 유형 값(`1 << 3`)은 실측으로 찾았다. OS 업데이트로 깨질 수 있어 제품 코드에는 쓰지 않는다.
+- 결론: Apple 인식기 3종(Vision, LiveText, 문서 인식)은 이 표본에서 놓침률이 같다. **엔진을 바꿔서 얻을 개선은 더 없다.** 남은 개선 여지는 입력 쪽(전처리)과 출력 쪽(LLM 보정)이다.
+
 ## 결과 (원시 OCR 지점, micro 집계)
 
 놓침률 = 정답 글자 중 못 읽은 비율(순서 무관). 괄호는 Vision 대비 차이(%p).
@@ -51,6 +66,7 @@
 - 엔진 버전과 설정:
   - Vision: ocrmac 1.0.1, VNRecognizeTextRequest 리비전 3(이 OS의 최신), accurate, `ko-KR`
   - LiveText: ocrmac 1.0.1 `framework="livetext"`, `ko-KR`, 줄 단위
+  - 문서 인식: `VNRecognizeDocumentsRequest` 리비전 1, `ko-KR`, 줄 블록 (`--engine visiondoc`)
   - PaddleOCR 3.8.0 (paddlepaddle 3.3.1): `PP-OCRv5_mobile_det` + `korean_PP-OCRv5_mobile_rec`, 방향 분류와 문서 펴기 끔
   - EasyOCR 1.7.2 (torch 2.16.0): `["ko", "en"]`, CPU
   - Tesseract 5.5.1: `kor` (brew tesseract-lang 4.1.0, tessdata_fast)
@@ -68,6 +84,6 @@
 
 - 호스팅은 macOS(Vision 유지)를 전제로 로드맵 서브프로젝트 A를 진행한다.
 - Vision 위에서 개선할 여지: 최신 문서(놓침 1%)는 여유가 작고, 옛 문서(b1980 놓침 18%)가 크다.
-  - 후보 1: `VNRecognizeDocumentsRequest`(이 OS의 Vision에 존재 확인, ocrmac 미지원이라 직접 호출 필요).
+  - ~~후보 1: `VNRecognizeDocumentsRequest`~~ → 실측 완료, Vision과 동일(위 "추가 실측" 절).
   - 후보 2: 전처리 재평가(#13) — 재압축 교란 제거 후 기울어진/저화질 표본으로.
   - 후보 3: LLM 보정 가성비 실측(#15).
