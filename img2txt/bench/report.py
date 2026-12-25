@@ -12,6 +12,7 @@ from typing import Any
 
 from img2txt.bench.normalize import normalize_lenient
 from img2txt.bench.dataset import PagePair
+from img2txt.bench.engines import ENGINE_CONFIGS
 from img2txt.bench.preprocess import LEVER_CONFIGS
 from img2txt.bench.scoring import char_multiset_diff
 
@@ -48,6 +49,7 @@ def build_run_meta(
     min_confidence: float | None,
     pairs: list[PagePair] | None = None,
     run_suffix: str | None = None,
+    engine: str = "vision",
 ) -> dict[str, Any]:
     """실행 메타 레코드 생성.
 
@@ -58,6 +60,7 @@ def build_run_meta(
         min_confidence: OCR confidence 필터 임계값 또는 None.
         pairs: 실제 처리 대상 PagePair 리스트 (있으면 이를 기준으로 해시 계산).
         run_suffix: run_id에 붙일 suffix (있으면 사용, 없으면 내부 생성).
+        engine: OCR 엔진 이름.
 
     Returns:
         메타 레코드 dict.
@@ -97,6 +100,8 @@ def build_run_meta(
         "preprocess": preprocess,
         "preprocess_config": LEVER_CONFIGS.get(preprocess) if preprocess else None,
         "min_confidence": min_confidence,
+        "engine": engine,
+        "engine_config": ENGINE_CONFIGS[engine],
         "python_version": platform.python_version(),
         "ocrmac_version": ocrmac_version,
         "created_at": now,
