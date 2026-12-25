@@ -26,6 +26,7 @@ from img2txt.bench.dataset import load_pairs, PagePair
 from img2txt.bench.runner import run_points, RecognizeFn
 from img2txt.bench.report import PageRecord, write_jsonl, summarize, build_run_meta
 from img2txt.bench.preprocess import LEVERS, apply_lever
+from img2txt.bench.engines import ENGINE_CONFIGS, recognize_with
 from img2txt.ocr import recognize_page, Page
 from img2txt.corrector import correct_paragraphs
 
@@ -89,6 +90,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="txt",
         help="라벨 형식 (기본 txt: 평문, aihub: 페이지형 공공문서 JSON)"
     )
+    parser.add_argument(
+        "--engine",
+        choices=sorted(ENGINE_CONFIGS.keys()),
+        default="vision",
+        help="OCR 엔진 (기본 vision: Apple Vision)"
+    )
 
     return parser.parse_args(argv)
 
@@ -101,11 +108,14 @@ def _default_label_adapter(label_path: Path) -> str:
     return label_path.read_text(encoding="utf-8").strip()
 
 
-def _make_recognize_fn(min_confidence: float | None) -> RecognizeFn:
-    """recognize_page 래퍼 생성. min_confidence가 있으면 미만 줄을 제외한다."""
+def _make_recognize_fn(min_confidence: float | None, engine: str = "vision") -> RecognizeFn:
+    """엔진별 OCR 래퍼 생성. min_confidence가 있으면 미만 줄을 제외한다."""
 
     def _recognize(image_path: Path, page_num: int) -> Page:
-        page = recognize_page(image_path, page_num)
+        if engine == "vision":
+            page = recognize_page(image_path, page_num)
+        else:
+            page = recognize_with(engine, image_path, page_num)
         if min_confidence is None:
             return page
         kept = [line for line in page.lines if line.confidence >= min_confidence]
@@ -298,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     run_suffix = uuid.uuid4().hex[:8]
 
     # 인식 및 전처리 함수 조립
-    recognize_fn = _make_recognize_fn(args.min_confidence)
+    recognize_fn = _make_recognize_fn(args.min_confidence, args.engine)
     preprocess_fn = None
     if args.preprocess:
         work_dir = args.output.parent / "preprocessed" / f"{args.preprocess}-{run_suffix}"
@@ -325,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         min_confidence=args.min_confidence,
         pairs=pairs,
         run_suffix=run_suffix,
+        engine=args.engine,
     )
     write_jsonl(records, args.output, run_meta=run_meta)
 
