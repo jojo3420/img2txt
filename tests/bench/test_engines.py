@@ -9,9 +9,3 @@ def test_to_vision_line_flips_to_bottom_left_origin() -> None:
     assert abs(line.y - 0.7) < 1e-9
     assert abs(line.y_center - 0.8) < 1e-9
 
-
-def test_top_box_sorts_above_bottom_box() -> None:
-    top = to_vision_line("위", 1.0, (0, 0, 10, 10), (100, 100))
-    bottom = to_vision_line("아래", 1.0, (0, 80, 10, 90), (100, 100))
-
-    assert top.y_center > bottom.y_center

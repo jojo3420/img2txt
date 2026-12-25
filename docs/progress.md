@@ -18,7 +18,7 @@
 - 상태: 완료 (실측 20개 실행 전부 완료, 판정 리포트 작성)
 - 완료한 일: deep-interview로 요구사항 확정 후 벤치에 `--engine {vision,livetext,tesseract,paddle,easyocr}` 옵션 추가(`img2txt/bench/engines.py`, 후보 엔진 결과를 Vision 좌표계 OcrLine으로 변환). AI Hub 4세트 x 50페이지로 놓침률 실측. Vision / LiveText / PaddleOCR / EasyOCR / Tesseract 순으로 2010 1.0 / 1.2 / 1.5 / 7.5 / 49.4%, 1990 4.4 / 4.8 / 7.0 / 13.0 / 44.4%, 1980 4.8 / 4.5 / 7.6 / 13.7 / 29.6%, b1980 17.8 / 16.9 / 29.0 / 33.9 / 70.8%. Vision 수치는 7월 측정값과 일치(재현 확인). 전 실행 오류 0건.
 - 커밋/PR: 브랜치 `feat/ocr-engine-compare` (`a194a27` 엔진 선택 옵션 외). pytest 221 passed.
-- 결정사항: (1) 목표는 공개 서비스 전 전반적 OCR 품질 향상. (2) 엔진 비교 먼저, 후보는 로컬 무료 엔진만(유료 클라우드 OCR과 VLM 제외). (3) 판정 규칙을 실측 전에 고정: 후보의 놓침률이 4세트 모두 Vision 대비 +1%p 이내면 교체 가능, 아니면 Vision 유지. (4) 판정 결과 Vision 유지(macOS 호스팅) - 가장 나은 PaddleOCR도 3세트에서 +2.7~11.2%p로 탈락. (5) LiveText는 Vision과 ±1%p 안에서 엇갈려 우열 없음 - 기본 엔진 변경 없음. (6) PaddleOCR은 mobile 검출 모델로 측정(server 검출 모델은 CPU에서 장당 231~277초라 제외).
+- 결정사항: (1) 목표는 공개 서비스 전 전반적 OCR 품질 향상. (2) 엔진 비교 먼저, 후보는 로컬 무료 엔진만(유료 클라우드 OCR과 VLM 제외). (3) 판정 규칙을 실측 전에 고정: 후보의 놓침률이 4세트 모두 Vision 대비 +1%p 이내면 교체 가능, 아니면 Vision 유지. (4) 판정 결과 Vision 유지(macOS 호스팅) - 가장 나은 PaddleOCR도 3세트에서 +2.7~11.2%p로 탈락. (5) LiveText는 규칙 확정 뒤 추가 측정. 4세트 모두 +0.5%p 이내라 규칙상 교체 가능 범위지만 Vision보다 나은 점이 없고 macOS 전용이라 기본 엔진 변경 없음. (6) PaddleOCR은 mobile 검출 모델로 측정(server 검출 모델은 CPU에서 장당 231~277초라 제외).
 - 남은 일: (1) Vision 위 개선 후보: `VNRecognizeDocumentsRequest` 직접 호출 실측, 전처리 재평가(#13), LLM 보정 실측(#15). 개선 여지는 옛 문서(b1980 놓침 18%)에 몰려 있음. (2) ⚠️ 미증명: PaddleOCR server 검출 모델의 GPU 환경 정확도, 책 스캔 표본에서의 엔진 순위(정답셋 없음). (3) 엔진 버전은 최신 확인됨(ocrmac 1.0.1, Vision 글자 인식 리비전 3, macOS 26.5) - 업그레이드 불필요.
 - 관련 문서: docs/bench/2026-12-25-engine-compare.md (판정 리포트), 실측 원본 `bench_data/reports/engine-compare/*.jsonl` (gitignore)
 - 상세 히스토리: 없음

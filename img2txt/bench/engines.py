@@ -7,25 +7,30 @@ from __future__ import annotations
 
 import functools
 import os
+import time
 from pathlib import Path
 from typing import Callable
 
-from img2txt.ocr import OcrLine, Page, sort_lines_top_to_bottom
+from img2txt.ocr import OCR_LANGUAGE, OcrLine, Page, sort_lines_top_to_bottom
 
-# brew tesseract-lang이 kor 모델을 기본 tessdata가 아닌 keg 안에 둔다
+# brew tesseract-lang이 kor 모델을 기본 tessdata가 아닌 자기 keg 안에 둔다
 TESSDATA_DIR_ENV = "IMG2TXT_TESSDATA"
-DEFAULT_TESSDATA_DIR = "/opt/homebrew/Cellar/tesseract-lang/4.1.0/share/tessdata"
+DEFAULT_TESSDATA_DIR = "/opt/homebrew/opt/tesseract-lang/share/tessdata"
+TESSERACT_LANG = "kor"
+EASYOCR_LANGS = ["ko", "en"]
+# ocrmac LiveText는 run loop를 10초만 돌고, 넘기면 예외 없이 빈 결과를 돌려준다
+LIVETEXT_TIMEOUT_S = 10.0
 
 # CPU에서 server 검출 모델은 페이지당 약 4분이라 실사용 불가 -> mobile 검출 사용
 PADDLE_DET_MODEL = "PP-OCRv5_mobile_det"
 PADDLE_REC_MODEL = "korean_PP-OCRv5_mobile_rec"
 
 ENGINE_CONFIGS: dict[str, dict[str, str]] = {
-    "vision": {"lang": "ko-KR"},
-    "livetext": {"lang": "ko-KR", "unit": "line"},
-    "tesseract": {"lang": "kor"},
+    "vision": {"lang": OCR_LANGUAGE},
+    "livetext": {"lang": OCR_LANGUAGE, "unit": "line"},
+    "tesseract": {"lang": TESSERACT_LANG},
     "paddle": {"det": PADDLE_DET_MODEL, "rec": PADDLE_REC_MODEL},
-    "easyocr": {"langs": "ko,en"},
+    "easyocr": {"langs": ",".join(EASYOCR_LANGS)},
 }
 
 Box = tuple[float, float, float, float]  # 픽셀 좌상단 원점 (x0, y0, x1, y1)
@@ -61,8 +66,13 @@ def _quad_to_box(points) -> Box:
 def _tesseract_lines(image) -> list[tuple[str, float, Box]]:
     import pytesseract
 
-    os.environ.setdefault("TESSDATA_PREFIX", os.environ.get(TESSDATA_DIR_ENV, DEFAULT_TESSDATA_DIR))
-    data = pytesseract.image_to_data(image, lang="kor", output_type=pytesseract.Output.DICT)
+    tessdata_dir = os.environ.get(TESSDATA_DIR_ENV, DEFAULT_TESSDATA_DIR)
+    data = pytesseract.image_to_data(
+        image,
+        lang=TESSERACT_LANG,
+        config=f'--tessdata-dir "{tessdata_dir}"',
+        output_type=pytesseract.Output.DICT,
+    )
     grouped: dict[tuple[int, int, int], list[int]] = {}
     for i, word in enumerate(data["text"]):
         if word.strip() and float(data["conf"][i]) >= 0:
@@ -113,7 +123,7 @@ def _paddle_lines(image) -> list[tuple[str, float, Box]]:
 def _easyocr_engine():
     import easyocr
 
-    return easyocr.Reader(["ko", "en"], gpu=False, verbose=False)
+    return easyocr.Reader(EASYOCR_LANGS, gpu=False, verbose=False)
 
 
 def _easyocr_lines(image) -> list[tuple[str, float, Box]]:
@@ -130,9 +140,12 @@ def _livetext_page(image, page_number: int) -> Page:
     from ocrmac import ocrmac
 
     # LiveText는 이미 Vision 정규화 좌표를 돌려주고 신뢰도는 항상 1.0이다
+    started = time.monotonic()
     annotations = ocrmac.OCR(
-        image, framework="livetext", language_preference=["ko-KR"], unit="line"
+        image, framework="livetext", language_preference=[OCR_LANGUAGE], unit="line"
     ).recognize()
+    if not annotations and time.monotonic() - started >= LIVETEXT_TIMEOUT_S * 0.9:
+        raise TimeoutError("LiveText 타임아웃으로 빈 결과")
     lines = [
         OcrLine(text=text, confidence=conf, x=x, y=y, width=w, height=h)
         for text, conf, (x, y, w, h) in annotations
