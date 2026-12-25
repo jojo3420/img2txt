@@ -28,6 +28,7 @@ PADDLE_REC_MODEL = "korean_PP-OCRv5_mobile_rec"
 ENGINE_CONFIGS: dict[str, dict[str, str]] = {
     "vision": {"lang": OCR_LANGUAGE},
     "livetext": {"lang": OCR_LANGUAGE, "unit": "line"},
+    "visiondoc": {"lang": OCR_LANGUAGE, "request": "VNRecognizeDocumentsRequest", "block": "line"},
     "tesseract": {"lang": TESSERACT_LANG},
     "paddle": {"det": PADDLE_DET_MODEL, "rec": PADDLE_REC_MODEL},
     "easyocr": {"langs": ",".join(EASYOCR_LANGS)},
@@ -154,6 +155,52 @@ def _livetext_page(image, page_number: int) -> Page:
     return Page(number=page_number, lines=sort_lines_top_to_bottom(lines))
 
 
+# VNRecognizeDocumentsRequest는 ObjC 공개 헤더에 없는 클래스라 줄 블록 유형 값을 실측으로 확인했다
+VISION_DOC_LINE_BLOCK_TYPE = 1 << 3
+FULL_REGION = ((0.0, 0.0), (1.0, 1.0))
+
+
+def _visiondoc_page(image, page_number: int) -> Page:
+    import io
+
+    import Vision
+    from Foundation import NSData
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    request = Vision.VNRecognizeDocumentsRequest.alloc().init()
+    request.setRecognitionLanguages_([OCR_LANGUAGE])
+    data = NSData.dataWithBytes_length_(buffer.getvalue(), len(buffer.getvalue()))
+    handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, {})
+    ok, error = handler.performRequests_error_([request], None)
+    if not ok:
+        raise RuntimeError(f"VNRecognizeDocumentsRequest 실패: {error}")
+    lines = [
+        line
+        for document in request.results() or []
+        for block in document.blocksWithTypes_inRegion_(VISION_DOC_LINE_BLOCK_TYPE, FULL_REGION)
+        if (line := _visiondoc_line(block)) is not None
+    ]
+    return Page(number=page_number, lines=sort_lines_top_to_bottom(lines))
+
+
+def _visiondoc_line(block) -> OcrLine | None:
+    candidates = block.topCandidates_(1)
+    if not candidates or not candidates[0].string().strip():
+        return None
+    box = block.boundingBox()
+    return OcrLine(
+        text=str(candidates[0].string()),
+        confidence=float(candidates[0].confidence()),
+        x=box.origin.x,
+        y=box.origin.y,
+        width=box.size.width,
+        height=box.size.height,
+    )
+
+
+_PAGE_READERS: dict[str, Callable] = {"livetext": _livetext_page, "visiondoc": _visiondoc_page}
+
 _LINE_READERS: dict[str, Callable] = {
     "tesseract": _tesseract_lines,
     "paddle": _paddle_lines,
@@ -164,8 +211,8 @@ _LINE_READERS: dict[str, Callable] = {
 def recognize_with(engine: str, image_path: Path, page_number: int) -> Page:
     """후보 엔진으로 이미지 1장을 OCR해 위→아래로 정렬된 Page를 반환한다."""
     image = _load_rgb(image_path)
-    if engine == "livetext":
-        return _livetext_page(image, page_number)
+    if engine in _PAGE_READERS:
+        return _PAGE_READERS[engine](image, page_number)
     lines = [
         to_vision_line(text, conf, box, image.size)
         for text, conf, box in _LINE_READERS[engine](image)
