@@ -1,5 +1,5 @@
 """layout 테스트: 꼬리말 분리(위치+보조 조건), 제목 분류, 문단 감지."""
-from img2txt.layout import PageLayout, analyze_page, split_footer
+from img2txt.layout import PageLayout, analyze_page, split_figure_text, split_footer
 from img2txt.ocr import OcrLine, Page
 
 
@@ -82,3 +82,59 @@ def test_footer_removed_and_empty_page_flagged() -> None:
     assert layout.is_empty is True
     empty = Page(number=11, lines=[])
     assert analyze_page(empty, **_KW).is_empty is True
+
+
+def _body_lines() -> list[OcrLine]:
+    return [_line(f"본문 줄 {i}", y=0.9 - i * 0.03, x=0.1, width=0.8, height=0.022) for i in range(3)]
+
+
+def _small(text: str, y: float, x: float) -> OcrLine:
+    return _line(text, y=y, x=x, width=0.04, height=0.011)
+
+
+def test_scattered_numeric_labels_removed_as_figure_text() -> None:
+    labels = [_small(f"0.{i}0", y=0.6 - i * 0.027, x=0.2 + (i % 3) * 0.2) for i in range(8)]
+
+    body, figure = split_figure_text(_body_lines() + labels)
+
+    assert figure == labels
+    assert [line.text for line in body] == ["본문 줄 0", "본문 줄 1", "본문 줄 2"]
+
+
+def test_numeric_table_rows_kept() -> None:
+    cells = [
+        _small(f"{row}{col}.5", y=0.6 - row * 0.03, x=0.2 + col * 0.15)
+        for row in range(3)
+        for col in range(4)
+    ]
+
+    body, figure = split_figure_text(_body_lines() + cells)
+
+    assert figure == []
+    assert len(body) == 15
+
+
+def test_scattered_text_cells_kept() -> None:
+    cells = [_small(f"종목{i}", y=0.6 - i * 0.027, x=0.2 + (i % 3) * 0.2) for i in range(8)]
+
+    _, figure = split_figure_text(_body_lines() + cells)
+
+    assert figure == []
+
+
+def test_few_small_lines_kept() -> None:
+    marks = [_small(f"{i})", y=0.6 - i * 0.05, x=0.5) for i in range(4)]
+
+    _, figure = split_figure_text(_body_lines() + marks)
+
+    assert figure == []
+
+
+def test_figure_text_does_not_turn_body_into_titles() -> None:
+    labels = [_small(f"0.{i}0", y=0.5 - i * 0.027, x=0.2 + (i % 3) * 0.2) for i in range(8)]
+    page = Page(number=1, lines=_body_lines() + labels)
+
+    layout = analyze_page(page)
+
+    assert layout.paragraphs == ["본문 줄 0 본문 줄 1 본문 줄 2"]
+    assert len(layout.figure_lines) == 8
