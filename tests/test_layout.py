@@ -138,3 +138,20 @@ def test_figure_text_does_not_turn_body_into_titles() -> None:
 
     assert layout.paragraphs == ["본문 줄 0 본문 줄 1 본문 줄 2"]
     assert len(layout.figure_lines) == 8
+
+
+def test_short_footnotes_kept() -> None:
+    notes = [_small(f"7{i}) 위의 책, p.6{i}", y=0.4 - i * 0.02, x=0.1) for i in range(5)]
+
+    _, figure = split_figure_text(_body_lines() + notes)
+
+    assert figure == []
+
+
+def test_table_above_figure_kept_when_separated_by_gap() -> None:
+    cells = [_small(f"{row}{col}.5", y=0.7 - row * 0.03, x=0.2 + col * 0.15) for row in range(2) for col in range(4)]
+    labels = [_small(f"0.{i}0", y=0.6 - i * 0.027, x=0.2 + (i % 3) * 0.2) for i in range(20)]
+
+    _, figure = split_figure_text(_body_lines() + cells + labels)
+
+    assert figure == labels
